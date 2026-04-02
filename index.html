@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>qPCR Analyzer</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #f7f6f3;
+      color: #2f2f2f;
+      padding: 30px;
+    }
+
+    .container {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 40px;
+      align-items: start;
+    }
+
+    h2 { font-weight: 500; margin-bottom: 20px; }
+
+    input, select, button {
+      margin: 8px 6px 8px 0;
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid #d6d3cd;
+      background-color: #fff;
+      font-size: 13px;
+    }
+
+    button { cursor: pointer; background-color: #eae8e3; }
+    button:hover { background-color: #dedbd6; }
+
+    label { font-size: 12px; color: #6e6c68; }
+
+    #dropZone {
+      width: 100%;
+      height: 72px;
+      border: 2px dashed #c8c5bf;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #faf9f6;
+      transition: all 0.2s ease;
+    }
+
+    #dropZone.hover {
+      border-color: #8f8c86;
+      background-color: #f0eee9;
+    }
+
+    #plusBtn {
+      font-size: 30px;
+      border: none;
+      background: none;
+      color: #8f8c86;
+    }
+
+    #fileList {
+      margin-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .file-tag {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #4a4846;
+      background: #edeae4;
+      border-radius: 6px;
+      padding: 4px 8px;
+    }
+
+    .file-tag button {
+      margin: 0;
+      padding: 0 4px;
+      border: none;
+      background: none;
+      color: #9a9894;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .file-tag button:hover { color: #c0392b; background: none; }
+
+    .gene-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      color: #4a4846;
+      background: #edeae4;
+      border-radius: 6px;
+      padding: 3px 7px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .gene-tag:hover { background: #e3e0d9; }
+    .gene-tag input {
+      width: 80px;
+      margin: 0;
+      padding: 1px 4px;
+      font-size: 12px;
+      border-radius: 4px;
+      border: 1px solid #b0ada8;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: white;
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 13px;
+    }
+
+    th {
+      background-color: #f1efe9;
+      font-weight: 500;
+      padding: 10px;
+    }
+
+    td {
+      padding: 8px 10px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    tr:nth-child(even) { background-color: #f8f7f4; }
+    tr:nth-child(odd) { background-color: #ffffff; }
+
+    .bad { background-color: #f3c7c9 !important; }
+
+    table { user-select: none; }
+    .selected { background-color: rgba(66,133,244,0.18) !important; outline: 1px solid rgba(66,133,244,0.4); outline-offset: -1px; }
+
+  </style>
+</head>
+<body>
+  <h2>qPCR Analyzer</h2>
+
+  <div class="container">
+
+    <!-- LEFT PANEL -->
+    <div>
+      <div id="dropZone">
+        <button id="plusBtn">＋</button>
+      </div>
+      <div id="fileList"></div>
+      <input type="file" id="fileInput" accept=".xlsx,.xls" multiple style="display:none" />
+
+      <div>
+        <label>SD Threshold</label><br>
+        <input type="number" id="sdThreshold" value="0.5" step="0.1" />
+      </div>
+
+      <div>
+        <label>Housekeeping Gene</label><br>
+        <select id="hkSelect"><option value="">--</option></select>
+      </div>
+
+      <div>
+        <label>Filter Gene</label><br>
+        <select id="geneFilter"><option value="all">All</option></select>
+      </div>
+
+      <div>
+        <label>Control Sample</label><br>
+        <select id="controlSelect"><option value="">--</option></select>
+      </div>
+
+      <div id="geneAliasSection" style="display:none; margin-top:12px;">
+        <label>Gene Names <span style="font-weight:400;color:#9a9894">(click to rename)</span></label>
+        <div id="geneAliasList" style="margin-top:6px; display:flex; flex-wrap:wrap; gap:4px;"></div>
+      </div>
+
+      <div style="margin-top:10px;">
+        <button onclick="analyze()">Analyze</button>
+        <button onclick="copyTable()">Copy</button>
+        <button onclick="downloadExcel()">Export</button>
+      </div>
+    </div>
+
+    <!-- RIGHT PANEL -->
+    <div id="output"></div>
+
+  </div>
+
+  <script>
+    // rawData: { fileName: { sample: { gene: { ctMean, sd } } } }
+    let rawData = {};
+    let fileOrder = [];   // controls display & analysis order
+    let resultData = [];
+    let hasControl = false;
+
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('hover'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('hover'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('hover');
+      [...e.dataTransfer.files].forEach(handleFile);
+    });
+    fileInput.addEventListener('change', (e) => {
+      [...e.target.files].forEach(handleFile);
+      fileInput.value = '';
+    });
+
+    function handleFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const data = new Uint8Array(e.target.result);
+        const workbook = XLSX.read(data, { type: 'array' });
+
+        let sheetName = workbook.SheetNames.find(n => n.toLowerCase() === 'results') || workbook.SheetNames[0];
+        const sheet = workbook.Sheets[sheetName];
+        const json = XLSX.utils.sheet_to_json(sheet, { range: 7 });
+
+        function findKey(obj, keyword) {
+          return Object.keys(obj).find(k => k.toLowerCase().includes(keyword));
+        }
+
+        const fileName = file.name.replace(/\.[^.]+$/, ''); // strip extension
+        if (!fileOrder.includes(fileName)) fileOrder.push(fileName);
+        rawData[fileName] = {};
+
+        json.forEach(r => {
+          const ctMeanKey = findKey(r, 'mean');
+          const sdKey = findKey(r, 'sd');
+          const sample = r['Sample Name'];
+          const gene = r['Target Name'];
+          const ctMean = parseFloat(r[ctMeanKey]);
+          const sd = parseFloat(r[sdKey]);
+          if (!sample || !gene || isNaN(ctMean)) return;
+          if (!rawData[fileName][sample]) rawData[fileName][sample] = {};
+          rawData[fileName][sample][gene] = { ctMean, sd };
+        });
+
+        updateFileList();
+        rebuildDropdowns();
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function removeFile(fileName) {
+      delete rawData[fileName];
+      fileOrder = fileOrder.filter(n => n !== fileName);
+      updateFileList();
+      rebuildDropdowns();
+    }
+
+    let dragSrc = null;
+
+    function updateFileList() {
+      const list = document.getElementById('fileList');
+      list.innerHTML = '';
+      fileOrder.forEach(name => {
+        const tag = document.createElement('div');
+        tag.className = 'file-tag';
+        tag.draggable = true;
+        tag.dataset.name = name;
+        tag.innerHTML = `<span style="cursor:grab;color:#b0ada8;margin-right:4px;font-size:14px;line-height:1">⠿</span><span style="flex:1">${name}</span><button>×</button>`;
+        tag.querySelector('button').addEventListener('click', () => removeFile(name));
+
+        tag.addEventListener('dragstart', (e) => {
+          dragSrc = name;
+          e.dataTransfer.effectAllowed = 'move';
+          tag.style.opacity = '0.4';
+        });
+        tag.addEventListener('dragend', () => { tag.style.opacity = ''; });
+        tag.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; tag.style.outline = '2px solid #8f8c86'; });
+        tag.addEventListener('dragleave', () => { tag.style.outline = ''; });
+        tag.addEventListener('drop', (e) => {
+          e.preventDefault();
+          tag.style.outline = '';
+          if (dragSrc === name) return;
+          const from = fileOrder.indexOf(dragSrc);
+          const to = fileOrder.indexOf(name);
+          fileOrder.splice(from, 1);
+          fileOrder.splice(to, 0, dragSrc);
+          updateFileList();
+          rebuildDropdowns();
+        });
+
+        list.appendChild(tag);
+      });
+    }
+
+    function rebuildDropdowns() {
+      const geneSet = new Set(), sampleSet = new Set();
+      fileOrder.forEach(fileName => {
+        for (const sample in rawData[fileName]) {
+          sampleSet.add(sample);
+          for (const gene in rawData[fileName][sample]) {
+            geneSet.add(gene);
+          }
+        }
+      });
+
+      const hkSelect = document.getElementById('hkSelect');
+      const controlSelect = document.getElementById('controlSelect');
+      const prevHk = hkSelect.value;
+      const prevControl = controlSelect.value;
+
+      hkSelect.innerHTML = '<option value="">--</option>';
+      geneSet.forEach(g => hkSelect.innerHTML += `<option value="${g}">${g}</option>`);
+
+      // Control: grouped by file with optgroup
+      controlSelect.innerHTML = '<option value="">--</option>';
+      fileOrder.forEach(fileName => {
+        const group = document.createElement('optgroup');
+        group.label = fileName;
+        Object.keys(rawData[fileName]).forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = `${fileName}|||${s}`;
+          opt.textContent = s;
+          group.appendChild(opt);
+        });
+        controlSelect.appendChild(group);
+      });
+
+      if (prevHk) hkSelect.value = prevHk;
+      if (prevControl) controlSelect.value = prevControl;
+
+      // rebuild filter
+      const geneFilter = document.getElementById('geneFilter');
+      const prevFilter = geneFilter.value;
+      const hk = hkSelect.value;
+      let opts = '<option value="all">All</option>';
+      geneSet.forEach(g => { if (g !== hk) opts += `<option value="${g}">${g}</option>`; });
+      geneFilter.innerHTML = opts;
+      if (prevFilter) geneFilter.value = prevFilter;
+
+      renderGeneAliasList();
+    }
+
+    function renderGeneAliasList() {
+      const geneSet = new Set();
+      fileOrder.forEach(fileName => {
+        for (const sample in rawData[fileName])
+          for (const gene in rawData[fileName][sample])
+            geneSet.add(gene);
+      });
+
+      const section = document.getElementById('geneAliasSection');
+      const list = document.getElementById('geneAliasList');
+      if (!geneSet.size) { section.style.display = 'none'; return; }
+      section.style.display = '';
+      list.innerHTML = '';
+
+      [...geneSet].sort().forEach(gene => {
+        const tag = document.createElement('div');
+        tag.className = 'gene-tag';
+        tag.innerHTML = `<span class="gene-label">${gene}</span><button style="margin:0;padding:0 4px;border:none;background:none;color:#9a9894;font-size:12px;" title="Rename">✎</button>`;
+        tag.querySelector('button').addEventListener('click', (e) => {
+          e.stopPropagation();
+          startRename(tag, gene);
+        });
+        list.appendChild(tag);
+      });
+    }
+
+    function startRename(tag, oldName) {
+      tag.innerHTML = `<input type="text" value="${oldName}" /><button style="margin:0;padding:2px 6px;font-size:11px;">OK</button>`;
+      const input = tag.querySelector('input');
+      input.focus();
+      input.select();
+      const commit = () => {
+        const newName = input.value.trim();
+        if (newName && newName !== oldName) renameGene(oldName, newName);
+        else renderGeneAliasList();
+      };
+      tag.querySelector('button').addEventListener('click', commit);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') commit();
+        if (e.key === 'Escape') renderGeneAliasList();
+      });
+    }
+
+    function renameGene(oldName, newName) {
+      fileOrder.forEach(fileName => {
+        for (const sample in rawData[fileName]) {
+          if (rawData[fileName][sample][oldName] !== undefined) {
+            // If newName already exists, we need to merge — keep existing entry (it won't overwrite)
+            if (rawData[fileName][sample][newName] === undefined) {
+              rawData[fileName][sample][newName] = rawData[fileName][sample][oldName];
+            }
+            delete rawData[fileName][sample][oldName];
+          }
+        }
+      });
+      rebuildDropdowns();
+    }
+
+    document.getElementById('hkSelect').addEventListener('change', function() {
+      const hk = this.value;
+      const geneFilter = document.getElementById('geneFilter');
+      const geneSet = new Set();
+      fileOrder.forEach(fileName => {
+        for (const sample in rawData[fileName])
+          for (const gene in rawData[fileName][sample])
+            geneSet.add(gene);
+      });
+      let opts = '<option value="all">All</option>';
+      geneSet.forEach(g => { if (g !== hk) opts += `<option value="${g}">${g}</option>`; });
+      geneFilter.innerHTML = opts;
+    });
+
+    document.getElementById('geneFilter').addEventListener('change', () => renderTable());
+
+    function analyze() {
+      hasControl = false;
+      const hk = document.getElementById('hkSelect').value;
+      if (!hk) return alert('Select housekeeping gene');
+      const controlVal = document.getElementById('controlSelect').value;
+      // controlVal = "fileName|||sampleName" or ""
+      const [controlFile, controlSample] = controlVal ? controlVal.split('|||') : [null, null];
+
+      resultData = [];
+
+      fileOrder.forEach(fileName => {
+        for (const sample in rawData[fileName]) {
+          if (!rawData[fileName][sample][hk]) continue;
+          const hkCt = rawData[fileName][sample][hk].ctMean;
+          for (const gene in rawData[fileName][sample]) {
+            if (gene === hk) continue;
+            const dCt = rawData[fileName][sample][gene].ctMean - hkCt;
+            resultData.push({ File: fileName, Sample: sample, Gene: gene, dCt, SD: rawData[fileName][sample][gene].sd });
+          }
+        }
+      });
+
+      if (controlFile && controlSample) {
+        hasControl = true;
+        // Build control map from the selected specific file + sample
+        const controlMap = {};
+        resultData
+          .filter(r => r.File === controlFile && r.Sample === controlSample)
+          .forEach(r => { controlMap[r.Gene] = r.dCt; });
+
+        // Apply ddCt to all rows across all files
+        resultData.forEach(r => {
+          if (controlMap[r.Gene] !== undefined) {
+            r.ddCt = r.dCt - controlMap[r.Gene];
+            r.exp = Math.pow(2, -r.ddCt);
+          }
+        });
+      }
+
+      renderTable();
+    }
+
+    function renderTable() {
+      const sdThreshold = parseFloat(document.getElementById('sdThreshold').value);
+      const selectedGene = document.getElementById('geneFilter').value;
+
+      let html = '<table><tr><th>File</th><th>Sample</th><th>Gene</th><th>ΔCt</th><th>SD</th><th>ΔΔCt</th><th>Expression</th></tr>';
+
+      resultData.forEach(r => {
+        if (selectedGene !== 'all' && r.Gene !== selectedGene) return;
+        const cls = (isNaN(r.SD) || r.SD > sdThreshold) ? 'bad' : '';
+        html += `<tr class="${cls}">
+          <td>${r.File}</td>
+          <td>${r.Sample}</td>
+          <td>${r.Gene}</td>
+          <td>${r.dCt.toFixed(3)}</td>
+          <td>${r.SD?.toFixed(3) || ''}</td>
+          <td>${r.ddCt?.toFixed(3) || ''}</td>
+          <td>${r.exp?.toFixed(5) || ''}</td>
+        </tr>`;
+      });
+
+      html += '</table>';
+      document.getElementById('output').innerHTML = html;
+    }
+
+    function getTableRows() {
+      const selectedGene = document.getElementById('geneFilter').value;
+      const rows = [];
+      rows.push(['File', 'Sample', 'Gene', 'dCt', 'SD', 'ddCt', 'Expression']);
+      resultData.forEach(r => {
+        if (selectedGene !== 'all' && r.Gene !== selectedGene) return;
+        rows.push([
+          r.File, r.Sample, r.Gene,
+          parseFloat(r.dCt.toFixed(3)),
+          r.SD != null ? parseFloat(r.SD.toFixed(3)) : '',
+          r.ddCt != null ? parseFloat(r.ddCt.toFixed(3)) : '',
+          r.exp != null ? parseFloat(r.exp.toFixed(5)) : '',
+        ]);
+      });
+      return rows;
+    }
+
+    function copyTable() {
+      if (!resultData.length) return;
+      const rows = getTableRows();
+      const tsv = rows.map(r => r.join('\t')).join('\n');
+      navigator.clipboard.writeText(tsv).then(() => {
+        const btn = [...document.querySelectorAll('button')].find(b => b.textContent === 'Copy');
+        if (!btn) return;
+        const orig = btn.textContent;
+        btn.textContent = '✓';
+        btn.style.color = '#2e7d32';
+        setTimeout(() => { btn.textContent = orig; btn.style.color = ''; }, 1500);
+      });
+    }
+
+    function downloadExcel() {
+      if (!resultData.length) return;
+      const rows = getTableRows();
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Result");
+      XLSX.writeFile(wb, "qPCR_result.xlsx");
+    }
+
+    // ── Excel-style cell selection ──────────────────────────────
+    let selStart = null, selEnd = null, isSelecting = false;
+
+    function getCellCoords(el) {
+      const cell = el.closest('td, th');
+      if (!cell) return null;
+      const tr = cell.closest('tr');
+      if (!tr) return null;
+      return { row: tr.rowIndex, col: cell.cellIndex };
+    }
+
+    function updateSelectionHighlight() {
+      const table = document.querySelector('table');
+      if (!table || !selStart) return;
+      const minR = Math.min(selStart.row, selEnd.row);
+      const maxR = Math.max(selStart.row, selEnd.row);
+      const minC = Math.min(selStart.col, selEnd.col);
+      const maxC = Math.max(selStart.col, selEnd.col);
+      for (const row of table.rows) {
+        for (const cell of row.cells) {
+          cell.classList.toggle('selected',
+            row.rowIndex >= minR && row.rowIndex <= maxR &&
+            cell.cellIndex >= minC && cell.cellIndex <= maxC
+          );
+        }
+      }
+    }
+
+    function clearSelectionHighlight() {
+      document.querySelectorAll('table .selected').forEach(c => c.classList.remove('selected'));
+    }
+
+    document.addEventListener('mousedown', (e) => {
+      const coords = getCellCoords(e.target);
+      if (!coords) { selStart = selEnd = null; clearSelectionHighlight(); return; }
+      e.preventDefault();
+      selStart = selEnd = coords;
+      isSelecting = true;
+      updateSelectionHighlight();
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!isSelecting) return;
+      const coords = getCellCoords(e.target);
+      if (!coords) return;
+      selEnd = coords;
+      updateSelectionHighlight();
+    });
+
+    document.addEventListener('mouseup', () => { isSelecting = false; });
+
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'c' && selStart) {
+        const table = document.querySelector('table');
+        if (!table) return;
+        const minR = Math.min(selStart.row, selEnd.row);
+        const maxR = Math.max(selStart.row, selEnd.row);
+        const minC = Math.min(selStart.col, selEnd.col);
+        const maxC = Math.max(selStart.col, selEnd.col);
+        const rows = [];
+        for (let r = minR; r <= maxR; r++) {
+          const tr = table.rows[r];
+          if (!tr) continue;
+          const cols = [];
+          for (let c = minC; c <= maxC; c++) {
+            cols.push(tr.cells[c]?.textContent.trim() ?? '');
+          }
+          rows.push(cols.join('\t'));
+        }
+        navigator.clipboard.writeText(rows.join('\n'));
+        e.preventDefault();
+      }
+    });
+  </script>
+</body>
+</html>
