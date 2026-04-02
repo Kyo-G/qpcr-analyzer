@@ -223,10 +223,24 @@
 
         let sheetName = workbook.SheetNames.find(n => n.toLowerCase() === 'results') || workbook.SheetNames[0];
         const sheet = workbook.Sheets[sheetName];
-        const json = XLSX.utils.sheet_to_json(sheet, { range: 7 });
+
+        // Auto-detect header row by scanning for a row containing 'Sample Name' and 'Target Name'
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+        const headerRowIndex = rows.findIndex(row =>
+          row.some(c => String(c).toLowerCase().includes('sample name') || String(c).toLowerCase() === 'sample') &&
+          row.some(c => String(c).toLowerCase().includes('target name') || String(c).toLowerCase() === 'target')
+        );
+        if (headerRowIndex === -1) { alert(`${file.name}: Could not find header row (Sample Name / Target Name).`); return; }
+        const json = XLSX.utils.sheet_to_json(sheet, { range: headerRowIndex });
 
         function findKey(obj, keyword) {
           return Object.keys(obj).find(k => k.toLowerCase().includes(keyword));
+        }
+        function findSampleKey(obj) {
+          return Object.keys(obj).find(k => { const l = k.toLowerCase(); return l === 'sample name' || l === 'sample'; });
+        }
+        function findTargetKey(obj) {
+          return Object.keys(obj).find(k => { const l = k.toLowerCase(); return l === 'target name' || l === 'target'; });
         }
 
         const fileName = file.name.replace(/\.[^.]+$/, ''); // strip extension
@@ -236,8 +250,8 @@
         json.forEach(r => {
           const ctMeanKey = findKey(r, 'mean');
           const sdKey = findKey(r, 'sd');
-          const sample = r['Sample Name'];
-          const gene = r['Target Name'];
+          const sample = r[findSampleKey(r)];
+          const gene = r[findTargetKey(r)];
           const ctMean = parseFloat(r[ctMeanKey]);
           const sd = parseFloat(r[sdKey]);
           if (!sample || !gene || isNaN(ctMean)) return;
