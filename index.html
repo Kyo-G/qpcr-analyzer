@@ -442,15 +442,15 @@
       resultData = [];
 
       fileOrder.forEach(fileName => {
-        for (const sample in rawData[fileName]) {
-          if (!rawData[fileName][sample][hk]) continue;
+        Object.keys(rawData[fileName]).sort().forEach(sample => {
+          if (!rawData[fileName][sample][hk]) return;
           const hkCt = rawData[fileName][sample][hk].ctMean;
           for (const gene in rawData[fileName][sample]) {
             if (gene === hk) continue;
             const dCt = rawData[fileName][sample][gene].ctMean - hkCt;
             resultData.push({ File: fileName, Sample: sample, Gene: gene, dCt, SD: rawData[fileName][sample][gene].sd });
           }
-        }
+        });
       });
 
       if (controlFile && controlSample) {
